@@ -41,6 +41,8 @@ do
 end
 
 local InfoMessage = require("ui/widget/infomessage")
+local ConfirmBox = require("ui/widget/confirmbox")
+local InputDialog = require("ui/widget/inputdialog")
 local Layouts = require("bookexcerpts/layouts")
 local Preview = require("bookexcerpts/preview")
 local Renderer = require("bookexcerpts/renderer")
@@ -125,8 +127,132 @@ function BookExcerpts:addToMainMenu(menu_items)
                     function(key) return self:getPreferredThemeKey() == key end,
                     function(key) Settings.setThemeKey(key) end),
             },
+            {
+                text = _("Generate excerpts for date"),
+                sub_item_table = {
+                    {
+                        text = _("Today"),
+                        callback = function()
+                            self:generateExcerptsForDate(os.date("%Y-%m-%d"))
+                        end,
+                    },
+                    {
+                        text = _("Yesterday"),
+                        callback = function()
+                            local yesterday = os.date("*t")
+                            yesterday.day = yesterday.day - 1
+                            yesterday.hour = 12
+                            self:generateExcerptsForDate(os.date("%Y-%m-%d", os.time(yesterday)))
+                        end,
+                    },
+                    {
+                        text = _("Choose date…"),
+                        callback = function() self:promptForExcerptDate() end,
+                    },
+                },
+            },
+            {
+                text = _("Keep today's excerpts only"),
+                callback = function() self:confirmKeepTodaysExcerpts() end,
+            },
         },
     }
+end
+
+local function isValidDate(date)
+    local year, month, day = date:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+    year, month, day = tonumber(year), tonumber(month), tonumber(day)
+    if not year or year < 1 or month < 1 or month > 12 or day < 1 or day > 31 then
+        return false
+    end
+    local timestamp = os.time{ year = year, month = month, day = day, hour = 12 }
+    return timestamp ~= nil and os.date("%Y-%m-%d", timestamp) == date
+end
+
+function BookExcerpts:promptForExcerptDate()
+    local dialog
+    dialog = InputDialog:new{
+        title = _("Generate excerpts for date"),
+        description = _("Enter the highlight date as YYYY-MM-DD."),
+        input = os.date("%Y-%m-%d"),
+        buttons = {{
+            {
+                text = _("Cancel"),
+                id = "close",
+                callback = function() UIManager:close(dialog) end,
+            },
+            {
+                text = _("Generate"),
+                is_enter_default = true,
+                callback = function()
+                    local date = dialog:getInputText()
+                    if not isValidDate(date) then
+                        UIManager:show(InfoMessage:new{
+                            text = _("Enter a valid date in YYYY-MM-DD format."),
+                        })
+                        return
+                    end
+                    UIManager:close(dialog)
+                    UIManager:nextTick(function() self:generateExcerptsForDate(date) end)
+                end,
+            },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+-- Batch-generate and save all highlights from this open book for `date`.
+function BookExcerpts:generateExcerptsForDate(date)
+    local annotations = self.ui.annotation and self.ui.annotation.annotations or {}
+    local layout = self:getPreferredLayout()
+    local theme = Themes.get(self:getPreferredThemeKey())
+    local generated_date = os.date("%Y-%m-%d")
+    local saved, failed, matched = 0, 0, 0
+
+    for _, annotation in ipairs(annotations) do
+        if annotation.drawer and type(annotation.text) == "string"
+                and type(annotation.datetime) == "string"
+                and annotation.datetime:sub(1, 10) == date then
+            local text = annotation.text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+            if text ~= "" then
+                matched = matched + 1
+                local ok, err = pcall(Renderer.render, self.ui, text, layout, theme,
+                    { chapter = annotation.chapter or "", date = generated_date })
+                if ok then
+                    saved = saved + 1
+                else
+                    failed = failed + 1
+                    logger.err("BookExcerpts: batch render failed:", err)
+                end
+            end
+        end
+    end
+
+    local message = matched == 0
+        and string.format(_("No highlights found for %s."), date)
+        or string.format(_("Saved %d excerpt(s) for %s. Failed: %d."), saved, date, failed)
+    UIManager:show(InfoMessage:new{ text = message })
+end
+
+function BookExcerpts:confirmKeepTodaysExcerpts()
+    local today = os.date("%Y%m%d")
+    UIManager:show(ConfirmBox:new{
+        text = _([[Delete all BookExcerpts images except those generated today? This applies to all books.]]),
+        ok_text = _("Keep today's"),
+        ok_callback = function()
+            local deleted, failed, err = Renderer.deleteExceptDate(today)
+            UIManager:nextTick(function()
+                local message
+                if err then
+                    message = _("Could not scan the excerpts folder:") .. "\n" .. tostring(err)
+                else
+                    message = string.format(_("Deleted %d old excerpt(s). Failed: %d."), deleted, failed)
+                end
+                UIManager:show(InfoMessage:new{ text = message })
+            end)
+        end,
+    })
 end
 
 -- Creates the excerpt image and opens the preview.

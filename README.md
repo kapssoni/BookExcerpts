@@ -65,6 +65,8 @@ Getting the image off the device was the second problem. The Kindle's Bluetooth 
 - **Five themes**: *Auto (match device)*, *Classic*, *Dark*, *Sepia* and *Midnight blue*. Any theme works with any layout.
 - **Auto theme**: follows KOReader's night mode. Dark card in night mode, light card otherwise.
 - **Preview screen** with *Keep*, *Layout*, *Theme*, *Delete* and *Send to phone* buttons. Changing layout or theme re-renders just that image.
+- **Batch generation by highlight date**: save every highlight from the open book made today, yesterday, or a date you enter, without opening individual previews.
+- **Keep today's excerpts only**: remove older and future-dated generated excerpt images while retaining images generated today.
 - **Preferences in the menu**: choose a preferred layout and theme once, under *Tools → More tools → BookExcerpts*.
 - **Send to phone over Wi-Fi** with a QR code and a built-in one-file web server. No app needed on the phone.
 - **Wi-Fi handling**: if Wi-Fi was off, the plugin turns it on when you send, and switches it off again when you close the preview.
@@ -121,7 +123,7 @@ highlight ─► Renderer ─► layout.build(ctx, theme.palette) ─► PNG ─
    | **Delete** | Delete the image and close the preview. |
    | **Send to phone (Wi-Fi)** | Start the temporary web server and show a QR code. |
 
-4. Images are saved as `excerpt_<date>_<time>_<layout>_<theme>.png` in the `excerpts` folder inside KOReader's data folder (on a Kindle, usually `koreader/excerpts/`).
+4. Images are saved as `excerpts/<generation date>/<book name>/<chapter name>-<counter>.png` inside KOReader's data folder (on a Kindle, usually `koreader/excerpts/`). The folder date is `YYYY-MM-DD` and reflects when the image was generated; the counter increments within that book/chapter/date folder.
 
 ### Setting your preferences
 
@@ -129,6 +131,8 @@ highlight ─► Renderer ─► layout.build(ctx, theme.palette) ─► PNG ─
 
 - **Preferred layout**: used for every new excerpt (default: *Card*).
 - **Preferred theme**: used for every new excerpt (default: *Auto (match device)*).
+- **Generate excerpts for date**: choose *Today*, *Yesterday*, or enter a date as `YYYY-MM-DD`. This saves all highlights with that creation date from the currently open book directly as PNGs, using the preferred layout and theme; no per-excerpt *Keep* step is needed. The selected date filters highlights, while the output folder date is when the images are generated.
+- **Keep today's excerpts only**: after confirmation, deletes generated BookExcerpts PNGs from every other date in the shared excerpts folder, across all books. Today is determined by the output folder date.
 
 The *Layout* and *Theme* buttons in the preview change only the image you are looking at.
 
