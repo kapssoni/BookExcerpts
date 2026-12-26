@@ -22,12 +22,14 @@ local Sharing = require("bookexcerpts/sharing")
 local Size = require("ui/size")
 local Themes = require("bookexcerpts/themes")
 local UIManager = require("ui/uimanager")
+local logger = require("logger")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local _ = require("gettext")
 local Screen = Device.screen
 
 local Preview = InputContainer:extend{
     path = nil,         -- PNG file
+    record = nil,       -- temporary PNG and its destination book PDF
     text = nil,         -- excerpt text (to re-render with another layout/theme)
     plugin = nil,       -- the BookExcerpts plugin (provides :share())
     layout_key = nil,   -- layout used for this image
@@ -90,10 +92,18 @@ function Preview:onCloseWidget()
 end
 
 function Preview:onKeep()
+    local ok, err = pcall(require("bookexcerpts/renderer").commit, { self.record })
+    if not ok then
+        logger.err("BookExcerpts: PDF save failed:", err)
+        UIManager:show(InfoMessage:new{
+            text = _("Could not save excerpt to the book PDF:") .. "\n" .. tostring(err),
+        })
+        return
+    end
     Sharing.stop(self.wifi_was_on) -- stop server, restore Wi-Fi
     UIManager:close(self)
     UIManager:show(InfoMessage:new{
-        text = _("Excerpt saved to:") .. "\n" .. self.path,
+        text = _("Excerpt saved to:") .. "\n" .. self.record.pdf_path,
         timeout = 3,
     })
 end
@@ -101,7 +111,7 @@ Preview.onClose = Preview.onKeep -- Back key = keep
 
 function Preview:onDelete()
     Sharing.stop(self.wifi_was_on)
-    os.remove(self.path)
+    require("bookexcerpts/renderer").discard(self.record)
     UIManager:close(self)
     UIManager:show(InfoMessage:new{ text = _("Excerpt deleted."), timeout = 2 })
 end
@@ -129,7 +139,7 @@ end
 function Preview:rerender(layout_key, theme_key)
     local plugin, text, wifi_was_on = self.plugin, self.text, self.wifi_was_on
     Sharing.stopServer() -- stop the server, but keep Wi-Fi as it is for now
-    os.remove(self.path)
+    require("bookexcerpts/renderer").discard(self.record)
     UIManager:close(self)
     UIManager:nextTick(function()
         plugin:share(text, { layout = layout_key, theme = theme_key }, wifi_was_on)

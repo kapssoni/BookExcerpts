@@ -2,8 +2,8 @@
     BookExcerpts - KOReader plugin
 
     Adds a "Share excerpt" button to the highlight dialog. It renders the
-    selected text as a PNG image, shows a preview (Keep / Layout / Theme /
-    Delete / Send to phone) and can serve the image to your phone over Wi-Fi.
+    selected text as a PNG preview and adds kept excerpts as pages to one PDF
+    per book/date. The image preview can still be sent to a phone over Wi-Fi.
 
     LAYOUT = how the excerpt is arranged     (layouts/*.lua)
     THEME  = the colours it is drawn with    (themes/*.lua)
@@ -19,7 +19,7 @@
         parts.lua          reusable layout building blocks
         book.lua           title / author / chapter / cover of the open book
         fonts.lua          the book's current font
-        renderer.lua       layout + theme -> PNG file
+        renderer.lua       layout + theme -> preview PNG and book PDF
         preview.lua        preview window with the buttons
         picker.lua         "Layout" / "Theme" button dialog
         sharing.lua        "Send to phone" orchestration (Wi-Fi + server)
@@ -104,11 +104,11 @@ local function radioItems(choices, is_current, on_pick)
     return items
 end
 
--- Menu: Tools > More tools > BookExcerpts
+-- Menu: Reader menu > Tools > BookExcerpts
 function BookExcerpts:addToMainMenu(menu_items)
     menu_items.book_excerpts = {
         text = _("BookExcerpts"),
-        sorting_hint = "more_tools",
+        sorting_hint = "tools",
         sub_item_table = {
             {
                 text_func = function()
@@ -208,7 +208,7 @@ function BookExcerpts:generateExcerptsForDate(date)
     local layout = self:getPreferredLayout()
     local theme = Themes.get(self:getPreferredThemeKey())
     local generated_date = os.date("%Y-%m-%d")
-    local saved, failed, matched = 0, 0, 0
+    local records, errors, failed, matched = {}, {}, 0, 0
 
     for _, annotation in ipairs(annotations) do
         if annotation.drawer and type(annotation.text) == "string"
@@ -217,28 +217,45 @@ function BookExcerpts:generateExcerptsForDate(date)
             local text = annotation.text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
             if text ~= "" then
                 matched = matched + 1
-                local ok, err = pcall(Renderer.render, self.ui, text, layout, theme,
+                local ok, record = pcall(Renderer.render, self.ui, text, layout, theme,
                     { chapter = annotation.chapter or "", date = generated_date })
                 if ok then
-                    saved = saved + 1
+                    records[#records + 1] = record
                 else
                     failed = failed + 1
-                    logger.err("BookExcerpts: batch render failed:", err)
+                    errors[#errors + 1] = tostring(record)
+                    logger.err("BookExcerpts: batch render failed:", record)
                 end
             end
+        end
+    end
+
+    local saved = 0
+    if #records > 0 then
+        local ok, result = pcall(Renderer.commit, records)
+        if ok then
+            saved = result
+        else
+            failed = failed + #records
+            errors[#errors + 1] = tostring(result)
+            logger.err("BookExcerpts: batch PDF update failed:", result)
+            for _, record in ipairs(records) do Renderer.discard(record) end
         end
     end
 
     local message = matched == 0
         and string.format(_("No highlights found for %s."), date)
         or string.format(_("Saved %d excerpt(s) for %s. Failed: %d."), saved, date, failed)
+    if #errors > 0 then
+        message = message .. "\n" .. _("Error details:") .. "\n" .. table.concat(errors, "\n")
+    end
     UIManager:show(InfoMessage:new{ text = message })
 end
 
 function BookExcerpts:confirmKeepTodaysExcerpts()
     local today = os.date("%Y%m%d")
     UIManager:show(ConfirmBox:new{
-        text = _([[Delete all BookExcerpts images except those generated today? This applies to all books.]]),
+        text = _([[Delete all BookExcerpts PDFs except those generated today? This applies to all books.]]),
         ok_text = _("Keep today's"),
         ok_callback = function()
             local deleted, failed, err = Renderer.deleteExceptDate(today)
@@ -277,17 +294,18 @@ function BookExcerpts:share(text, choice, wifi_was_on)
     local theme_key = choice.theme or self:getPreferredThemeKey()
     local theme = Themes.get(theme_key) -- "auto" resolves to the device mode
 
-    local ok, path = pcall(Renderer.render, self.ui, text, layout, theme)
+    local ok, record = pcall(Renderer.render, self.ui, text, layout, theme)
     if not ok then
-        logger.err("BookExcerpts: render failed:", path)
+        logger.err("BookExcerpts: render failed:", record)
         UIManager:show(InfoMessage:new{
-            text = _("Could not create excerpt:") .. "\n" .. tostring(path),
+            text = _("Could not create excerpt:") .. "\n" .. tostring(record),
         })
         return
     end
 
     UIManager:show(Preview:new{
-        path = path,
+        record = record,
+        path = record.preview_path,
         text = text,
         plugin = self,
         layout_key = layout.key,
